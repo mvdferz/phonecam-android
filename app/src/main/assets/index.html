@@ -1,0 +1,69 @@
+<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Камера BeamNG</title>
+<style>
+body{margin:0;background:#000;color:#fff;font:16px system-ui;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;width:100%;height:100%;object-fit:contain}
+button{position:fixed;min-width:56px;height:56px;border:2px solid #fff;border-radius:28px;background:#0008;color:#fff;font:inherit}
+#rec{right:20px;top:calc(50% - 36px);width:72px;height:72px;border-radius:50%;background:#e22}
+#rec.on{border-radius:16px}
+#go{left:50%;top:50%;transform:translate(-50%,-50%);padding:0 24px}
+#center{left:16px;top:12px;padding:0 16px}
+#zoom{position:fixed;right:110px;top:20px;width:35%}
+#save{position:fixed;left:50%;top:20px;color:#fff}
+</style>
+<canvas id="c" width="1280" height="720"></canvas>
+<button id="go">Включить камеру</button>
+<button id="center">По центру</button>
+<button id="rec" aria-label="Запись"></button>
+<input id="zoom" type="range" min="15" max="100" value="60" aria-label="Зум">
+<button id="ip" style="left:16px;top:80px;padding:0 16px">IP</button>
+<button data-k="y" data-v="1" style="left:80px;bottom:80px">▲</button>
+<button data-k="y" data-v="-1" style="left:80px;bottom:16px">▼</button>
+<button data-k="x" data-v="-1" style="left:16px;bottom:16px">◀</button>
+<button data-k="x" data-v="1" style="left:144px;bottom:16px">▶</button>
+<button data-k="z" data-v="1" style="right:28px;bottom:80px">⤒</button>
+<button data-k="z" data-v="-1" style="right:28px;bottom:16px">⤓</button>
+<script>
+const $=id=>document.getElementById(id), g=$('c').getContext('2d'), move={x:0,y:0,z:0};
+let ip=localStorage.ip||prompt('IP компьютера из окна сервера','192.168.')||'';localStorage.ip=ip;
+let ws, o, center=true, mr, sent=0;
+function connect(){
+  ws=new WebSocket('ws://'+ip+':8080/ws'); ws.binaryType='blob';
+  ws.onmessage=async e=>{const b=await createImageBitmap(e.data);g.drawImage(b,0,0,1280,720);b.close();ws.send('next')};
+  ws.onclose=()=>setTimeout(connect,1000);
+}
+connect();
+$('go').onclick=async()=>{
+  if(window.DeviceOrientationEvent?.requestPermission && await DeviceOrientationEvent.requestPermission()!=='granted') return;
+  addEventListener('deviceorientation',e=>{if(e.alpha!=null){o=e;send()}});
+  try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(e){}
+  $('go').remove();
+};
+function send(){
+  if(ws.readyState!==1||performance.now()-sent<16) return; sent=performance.now();
+  const r=Math.PI/180, a=o.alpha*r, b=o.beta*r, c=o.gamma*r;
+  const ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b),cc=Math.cos(c),sc=Math.sin(c);
+  const X=[ca*cc-sa*sb*sc, sa*cc+ca*sb*sc, -cb*sc], Y=[-sa*cb, ca*cb, sb];
+  const f=[-(ca*sc+sa*sb*cc), -(sa*sc-ca*sb*cc), -(cb*cc)];
+  const s=screen.orientation?screen.orientation.angle:(window.orientation+360)%360;
+  const u=s===90?X:s===270?X.map(v=>-v):s===180?Y.map(v=>-v):Y;
+  ws.send(JSON.stringify({f,u,...move,fov:+$('zoom').value,center})); center=false;
+}
+$('ip').onclick=()=>{localStorage.removeItem('ip');location.reload()};
+$('center').onclick=()=>center=true;
+document.querySelectorAll('[data-k]').forEach(b=>{
+  b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);move[b.dataset.k]=+b.dataset.v};
+  b.onpointerup=b.onpointercancel=()=>move[b.dataset.k]=0;
+});
+$('rec').onclick=()=>{
+  if(mr&&mr.state==='recording'){mr.stop();$('rec').classList.remove('on');return}
+  const type=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t)), parts=[];
+  mr=new MediaRecorder($('c').captureStream(30),{mimeType:type,videoBitsPerSecond:8e6});
+  App.start('beamng_'+Date.now()+'.'+type.split('/')[1],type);
+  let q=Promise.resolve();
+  mr.ondataavailable=e=>q=q.then(()=>new Promise(ok=>{const f=new FileReader();f.onload=()=>{App.chunk(f.result.slice(f.result.indexOf('base64,')+7));ok()};f.readAsDataURL(e.data)}));
+  mr.onstop=()=>q.then(()=>App.stop());
+  mr.start(1000); $('rec').classList.add('on');
+};
+</script>
